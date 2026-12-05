@@ -16,8 +16,16 @@ math (`enkf_single_check.py`) already live:
     that project's own decode_cra5_for_graphcast.py / run_graphcast_small.py)
   - the correction math itself: graphcast/enkf_single_check.py, imported as
     a library and called, not edited.
-  - raw CRA5 .bin files for the analogue years: weather-latents/{year}/...
-    (read-only, via cra5_api.decode_from_bin)
+
+No raw CRA5 .bin files are read and no entropy-decoding happens here: every
+timestamp's VAEformer latent is already decoded and sitting in S3
+(processed/cra5_latents_full/, computed once on AWS). Reconstructing
+physical fields from an already-decoded latent only needs the remaining,
+cheap step -- cra5_api.latent_to_reconstruction() (a single decoder-network
+forward pass) + de_normalization() -- not the full decode_from_bin pipeline
+(entropy-decode -> latent -> decoder network), which would needlessly redo
+work already paid for on AWS and would require local .bin files we may not
+even have for a given analogue year.
 
 Same correction math as enkf_single_check.py (LOO-calibrated ridge Kalman
 correction, see graphcast/ENKF_EXPERIMENT.md) -- this script only changes
@@ -39,10 +47,11 @@ Two phases, matching the graphcast project's existing conda-env split:
          calendar date, across ANALOGUE_YEARS (the same 19 years
          enkf_single_check.py used, so this is a direct, comparable
          upgrade, not a different dataset).
-      2. Decode each selected timestamp's *physical* fields (the actual
-         GraphCast-schema variables, via cra5_api.decode_from_bin) for its
-         3-step window (t-6h, t0, t+6h), same schema as graphcast's own
-         analogues.nc, and save to deja/data/analogues_latent_knn.nc.
+      2. Reconstruct each selected timestamp's *physical* fields (the
+         actual GraphCast-schema variables) from its already-decoded S3
+         latent, for its 3-step window (t-6h, t0, t+6h), same schema as
+         graphcast's own analogues.nc, and save to
+         deja/data/analogues_latent_knn.nc.
 
   phase "enkf"  (run under the `graphcast` env -- needs jax/haiku/weathernext):
       Calls graphcast/enkf_single_check.py's main() with its analogue
@@ -77,11 +86,14 @@ DEJA_DATA_DIR = f"{DEJA_ROOT}/data"
 # Read-only external dependencies (sibling project) -- never written to.
 GRAPHCAST_ROOT = "/Users/pinak/Documents/graphcast"
 GRAPHCAST_DATA_DIR = f"{GRAPHCAST_ROOT}/data"
-CRA5_CODE_ROOT = "/Users/pinak/Documents/weather-latents/CRA5"
-CRA5_ROOT = "/Users/pinak/Documents/weather-latents"
+CRA5_CODE_ROOT = "/Users/pinak/Documents/weather-latents/CRA5"  # the cra5 package's code only; no raw data read from here
 
 TARGET_T0 = "2022-06-15T06:00:00"  # same reference time as enkf_single_check.py's case
-ANALOGUE_YEARS = list(range(1979, 1989)) + list(range(2013, 2022))  # same 19 years, excludes 2022
+# Same 19 years enkf_single_check.py used, excludes 2022 (the target year). This was
+# originally also the set of years with local raw .bin files; now that reconstruction
+# reads decoded latents from S3 instead, that constraint no longer applies -- widen this
+# to the full 1979-2023 archive (minus 2022) for a less arbitrarily-restricted search.
+ANALOGUE_YEARS = list(range(1979, 1989)) + list(range(2013, 2022))
 WINDOW_DAYS = 5  # +-N days around the target's calendar date, searched in each analogue year
 K = 19  # how many nearest analogues to keep (matches the original experiment's count)
 
@@ -140,19 +152,35 @@ def select_analogues():
 
 
 def decode_selected_analogues(timestamps):
-    """Decode each selected t0's 3-step window (t-6h, t0, t+6h) to physical
-    GraphCast-schema fields and save in the same schema as graphcast's own
-    analogues.nc (reuses build_analogues.py's decode/regrid code directly,
-    read-only import -- nothing in graphcast/ is modified)."""
+    """Reconstruct each selected t0's 3-step window (t-6h, t0, t+6h) to
+    physical GraphCast-schema fields from the already-decoded S3 latents
+    (no raw .bin files, no entropy-decoding -- see module docstring) and
+    save in the same schema as graphcast's own analogues.nc (reuses
+    build_analogues.py's pure regrid helper, read-only import -- nothing
+    in graphcast/ is modified)."""
     sys.path.insert(0, CRA5_CODE_ROOT)
     sys.path.insert(0, GRAPHCAST_ROOT)
+    sys.path.insert(0, DEJA_ROOT)
+    import torch
     from cra5.api import cra5_api
-    from build_analogues import (
-        LEVEL_VAR_MAP, LEVELS, SAMPLE_NC, SURFACE_VAR_MAP, decode_one_date, regrid_to_1deg,
-    )
+    from build_analogues import LEVEL_VAR_MAP, LEVELS, SAMPLE_NC, SURFACE_VAR_MAP, regrid_to_1deg
+    from modules.analogue_search import _load_latent
+    import boto3
 
-    print("\nLoading CRA5 VAEformer decoder ...")
-    api = cra5_api(local_root=CRA5_ROOT)
+    print("\nLoading CRA5 VAEformer decoder (decoder network only, no raw-data access needed) ...")
+    api = cra5_api(device="cpu")
+    s3 = boto3.client("s3")
+
+    def reconstruct_physical(ts):
+        """S3 latent (256, 72, 144) -> physical fields (268, 721, 1440),
+        i.e. the remaining half of decode_from_bin(..., 'de_normalized')
+        that doesn't need the raw .bin file."""
+        latent = _load_latent(s3, ts)  # (256, 72, 144) float32, already decoded on AWS
+        y_hat = torch.from_numpy(latent).unsqueeze(0).to(api.device)  # add back the batch dim
+        with torch.no_grad():
+            x_hat = api.latent_to_reconstruction(y_hat)
+            x_hat = api.de_normalization(x_hat.squeeze(0))
+        return x_hat.cpu().numpy()
 
     sample = xr.load_dataset(SAMPLE_NC, decode_timedelta=True)
     land_sea_mask = sample["land_sea_mask"].values.astype(np.float32)
@@ -172,8 +200,8 @@ def decode_selected_analogues(timestamps):
         print(f"\n=== Analogue {ai} (t0={t0_ts}) ===")
         for ti, dt in enumerate(window):
             ts = dt.strftime("%Y-%m-%dT%H:%M:%S")
-            print(f"  Decoding {ts} ...")
-            x = decode_one_date(api, dt.year, ts)
+            print(f"  Reconstructing {ts} from its S3 latent ...")
+            x = reconstruct_physical(ts)
             for gc_name, cra5_prefix in LEVEL_VAR_MAP.items():
                 for li, lvl in enumerate(LEVELS):
                     ch = api.vname_to_channels[f"{cra5_prefix}_{lvl}"]
