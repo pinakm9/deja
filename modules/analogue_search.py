@@ -1,103 +1,157 @@
-"""K-nearest-analogue search over decoded CRA5 latents.
+"""K-nearest-analogue search over ERA5 physical fields, read directly from
+the public ARCO-ERA5 archive on GCS (modules/era5_source.py) -- this used to
+search over VAEformer-decoded CRA5 latents in S3; that bucket is gone (see
+git history), and the search now runs on a small, fixed set of physical
+variables instead of a learned 256-channel compressed representation.
 
-Each decoded latent lives in S3 as a (256, 72, 144) float32 array at
-
-    s3://{BUCKET}/{LATENT_PREFIX}{year}/{timestamp}.npy
-
-(256 channels, 72x144 spatial grid -- confirmed by directly decoding a
-sample file, at 2.5 deg resolution since 180/72 == 360/144 == 2.5).
+ANALOGUE_FEATURES (below) is the feature vector the k-NN distance is
+computed on: Z500 (geopotential at 500 hPa) is the classical synoptic-
+pattern analogue variable (Lorenz-style analogue forecasting); MSLP adds the
+surface pressure/storm signature; U850/V850 add the low-level steering flow,
+which matters most for the Bay-of-Bengal cyclone analogues this project
+actually uses this for (modules/bob_experiment.py). Adjust the list below to
+add/drop variables -- everything downstream (crop, anomalize, standardize,
+the k-NN search itself) is agnostic to what's in it.
 
 This does a brute-force scan over candidate timestamps and returns the k
-closest to a query timestamp by Euclidean distance on the latent vectors
-(optionally cropped to a small lat/lon patch first). There is no prebuilt
-index yet -- that's a separate, deferred step. Brute force means one S3 GET
-per candidate it looks at:
-  - Searching the *whole* 65,744-timestamp dataset downloads ~650GB. Run it
-    on an EC2 instance in ap-southeast-2 (same region as the bucket) for
-    that, or you pay cross-region/egress transfer for every byte.
-  - Restricting to `region=(lat, lon, pad_cells)` shrinks each download's
-    *useful* payload, but each candidate's full (256, 72, 144) array is
-    still downloaded and cropped locally -- this does not reduce transfer
-    volume by itself. Pass a smaller `candidate_timestamps` pool too if you
-    want to actually cut cost/time (e.g. a pre-filtered year range).
+closest to a query timestamp by Euclidean distance on the stacked feature
+vector (optionally cropped to a small lat/lon patch first). There is no
+prebuilt index yet -- that's a separate, deferred step. Brute force means
+one GCS read per (candidate, feature) pair:
+  - Searching a large candidate pool reads a correspondingly large amount of
+    data from GCS. Running this from a GCE-hosted environment (e.g. Colab,
+    which runs on GCP) avoids any cross-cloud egress; from elsewhere, GCS
+    egress applies per Google's standard rates.
+  - Restricting to `region=(lat, lon, pad_cells)` shrinks each read's
+    *useful* payload, but `era5_source.fetch_field` still reads the full
+    (181, 360) regridded field per candidate before cropping -- this does
+    not reduce transfer volume by itself. Pass a smaller
+    `candidate_timestamps` pool too if you want to actually cut cost/time
+    (e.g. a pre-filtered year range).
 """
 
-import io
 import heapq
+from datetime import datetime, timedelta
 from typing import List, Optional, Tuple
 
 import numpy as np
-import boto3
 
-BUCKET = "deja-weather-385440008439"
-LATENT_PREFIX = "processed/cra5_latents_full/"
-LATENT_SHAPE = (256, 72, 144)  # (channels, lat, lon)
-GRID_RES_DEG = 2.5
+from modules import era5_source
+from modules.profiling import log_usage
+
+# (ERA5 variable name, pressure level in hPa or None for a surface variable).
+# See era5_source.fetch_field's docstring for which variables need a level.
+ANALOGUE_FEATURES: List[Tuple[str, Optional[int]]] = [
+    ("geopotential", 500),
+    ("mean_sea_level_pressure", None),
+    ("u_component_of_wind", 850),
+    ("v_component_of_wind", 850),
+]
+
+FEATURE_SHAPE = (len(ANALOGUE_FEATURES),) + era5_source.GRID_SHAPE  # (channels, 181, 360)
 
 
-def _key_for(timestamp: str) -> str:
-    year = timestamp[:4]
-    return f"{LATENT_PREFIX}{year}/{timestamp}.npy"
+def _load_fields(timestamp: str) -> np.ndarray:
+    """One timestamp's ANALOGUE_FEATURES, stacked: (len(ANALOGUE_FEATURES), 181, 360) float32.
+    Reads through era5_source's on-disk cache -- fast if _prefetch() already warmed it."""
+    return np.stack([era5_source.fetch_field_cached(timestamp, var, level) for var, level in ANALOGUE_FEATURES])
 
 
-def _load_latent(s3, timestamp: str) -> np.ndarray:
-    """Download and parse one decoded latent: (256, 72, 144) float32."""
-    buf = io.BytesIO()
-    s3.download_fileobj(BUCKET, _key_for(timestamp), buf)
-    buf.seek(0)
-    arr = np.load(buf)
-    if arr.shape != LATENT_SHAPE:
-        raise ValueError(f"{timestamp}: expected shape {LATENT_SHAPE}, got {arr.shape}")
-    return arr
+def _prefetch(timestamps: List[str]) -> None:
+    """Warm era5_source's on-disk cache for every (timestamp, feature) pair
+    in ANALOGUE_FEATURES, fetching each feature's timestamps concurrently
+    (era5_source.fetch_fields_concurrent) instead of one GCS chunk at a
+    time -- see era5_source's module docstring for why this, not reading
+    fewer bytes, is what actually cuts wall-clock time against this store.
+    find_k_nearest_analogues calls this once up front so the per-candidate
+    loop below only ever hits a warm local cache."""
+    for var, level in ANALOGUE_FEATURES:
+        era5_source.fetch_fields_concurrent(timestamps, var, level)
+
+
+@log_usage
+def prefetch_candidates(timestamps: List[str]) -> None:
+    """Public one-time cache-warming step: fetch+cache every
+    ANALOGUE_FEATURES field for every timestamp in `timestamps` (deduped),
+    concurrently, through era5_source's on-disk cache.
+
+    Call this once for the full set of distinct timestamps an experiment
+    will ever query (its own phase, e.g. before a batch of
+    find_k_nearest_analogues() calls that share an overlapping candidate
+    universe -- see notebooks/analogue_search_demo.ipynb). Every
+    find_k_nearest_analogues() call afterward only reads the now-warm local
+    cache: measured ~0.007s for a small candidate pool, vs ~4.6s/field cold
+    -- the fetch, not the search, is what costs real time against this
+    store (see era5_source's module docstring).
+
+    Decorated with @log_usage (modules/profiling.py): logs this call's
+    wall time, process RSS before/after, and hardware_info() to
+    profiling.USAGE_LOG -- the one-time cold-fetch phase estimate_
+    prefetch_seconds() estimates ahead of time, measured for real."""
+    _prefetch(sorted(set(timestamps)))
+
+
+def estimate_prefetch_seconds(
+    n_candidates: int,
+    n_cached: int = 0,
+    seconds_per_fetch: float = era5_source.MEASURED_CONCURRENT_SECONDS_PER_FETCH,
+) -> float:
+    """Estimated wall-clock seconds for prefetch_candidates()/
+    find_k_nearest_analogues() to fetch `n_candidates` distinct timestamps
+    (cold), across all of ANALOGUE_FEATURES -- i.e.
+    era5_source.estimate_fetch_seconds() scaled by len(ANALOGUE_FEATURES).
+    `seconds_per_fetch` defaults to the measured Colab rate (see
+    era5_source's module docstring); pass era5_source.benchmark()'s result
+    instead for an estimate calibrated to wherever this actually runs.
+
+    Once prefetched, repeated find_k_nearest_analogues() calls over an
+    already-warm candidate pool cost ~0.01-0.1s regardless of pool size
+    (measured) -- this estimate is for the one-time cold fetch only."""
+    return era5_source.estimate_fetch_seconds(
+        n_candidates, n_variables=len(ANALOGUE_FEATURES), seconds_per_fetch=seconds_per_fetch, n_cached=n_cached
+    )
+
+
+def _crop(fields: np.ndarray, lat_idx: int, lon_idx: int, pad: int) -> np.ndarray:
+    return era5_source.crop(fields, lat_idx, lon_idx, pad)
 
 
 def _latlon_to_idx(lat: float, lon: float) -> Tuple[int, int]:
-    """Nearest grid cell for (lat, lon) on the 72x144, 2.5 deg grid.
-
-    Row 0 = 90N (grid is stored north-to-south); column wraps at the
-    date line. Derived directly from the confirmed (72, 144) shape, not
-    copied from any prior pipeline.
-    """
-    row = int(round((90.0 - lat) / GRID_RES_DEG))
-    col = int(round((lon % 360) / GRID_RES_DEG)) % LATENT_SHAPE[2]
-    return max(0, min(LATENT_SHAPE[1] - 1, row)), col
+    return era5_source.latlon_to_idx(lat, lon)
 
 
-def _crop(latent: np.ndarray, lat_idx: int, lon_idx: int, pad: int) -> np.ndarray:
-    """Square patch of side (2*pad+1) centered on (lat_idx, lon_idx).
+def list_candidate_timestamps(step_hours: int = 6) -> List[str]:
+    """Every `step_hours`-spaced timestamp the store actually covers
+    (its `time` coordinate's own min/max -- not all ERA5 zarr stores carry
+    dataset-level coverage attrs, so this reads the coordinate directly
+    rather than relying on one), sorted.
 
-    Latitude is clamped at the poles (no wraparound); longitude wraps
-    around the date line (the grid is a closed ring in that direction).
-    """
-    h, w = latent.shape[1], latent.shape[2]
-    rows = np.clip(np.arange(lat_idx - pad, lat_idx + pad + 1), 0, h - 1)
-    cols = np.arange(lon_idx - pad, lon_idx + pad + 1) % w
-    return latent[:, rows][:, :, cols]
-
-
-def list_candidate_timestamps(s3=None) -> List[str]:
-    """List every decoded timestamp available in S3, sorted."""
-    s3 = s3 or boto3.client("s3")
+    This project's data is always used 6-hourly (00/06/12/18Z), so the
+    default matches that rather than ERA5's native hourly resolution --
+    pass step_hours=1 for the full hourly set. Most callers (enkf.py,
+    bob_experiment.py) pass their own `candidate_timestamps` pool instead of
+    relying on this default."""
+    time_vals = era5_source.dataset().time.values
+    start = datetime.utcfromtimestamp(time_vals.min().astype("datetime64[s]").astype(int))
+    stop = datetime.utcfromtimestamp(time_vals.max().astype("datetime64[s]").astype(int))
     out = []
-    paginator = s3.get_paginator("list_objects_v2")
-    for page in paginator.paginate(Bucket=BUCKET, Prefix=LATENT_PREFIX):
-        for obj in page.get("Contents", []):
-            key = obj["Key"]
-            if key.endswith(".npy"):
-                out.append(key[len(LATENT_PREFIX):-4].split("/")[-1])
-    return sorted(out)
+    t = start
+    while t <= stop:
+        out.append(t.strftime("%Y-%m-%dT%H:%M:%S"))
+        t += timedelta(hours=step_hours)
+    return out
 
 
-def anomalize(latent: np.ndarray, climatology_mean: np.ndarray) -> np.ndarray:
+def anomalize(fields: np.ndarray, climatology_mean: np.ndarray) -> np.ndarray:
     """Subtract the per-cell climatological mean (deseasonalize).
 
-    `climatology_mean` must already be shaped/cropped to match `latent`
+    `climatology_mean` must already be shaped/cropped to match `fields`
     (same (channels, lat_cells, lon_cells) shape) -- callers crop both the
     same way before calling this.
     """
-    if latent.shape != climatology_mean.shape:
-        raise ValueError(f"shape mismatch: latent {latent.shape} vs climatology_mean {climatology_mean.shape}")
-    return latent - climatology_mean
+    if fields.shape != climatology_mean.shape:
+        raise ValueError(f"shape mismatch: fields {fields.shape} vs climatology_mean {climatology_mean.shape}")
+    return fields - climatology_mean
 
 
 def standardize(anomaly: np.ndarray, climatology_std: np.ndarray) -> np.ndarray:
@@ -116,40 +170,40 @@ def standardize(anomaly: np.ndarray, climatology_std: np.ndarray) -> np.ndarray:
 
 
 def load_climatology(timestamp: str) -> Tuple[np.ndarray, np.ndarray]:
-    """Return (mean, std), each (256, 72, 144), for the calendar period
+    """Return (mean, std), each FEATURE_SHAPE, for the calendar period
     `timestamp` falls in (e.g. day-of-year or month -- not yet decided).
 
     Not implemented: climatology (per-cell mean/std across the archive
-    years) hasn't been computed yet. That's a separate pass over the
-    decoded data, deferred for now. `find_k_nearest_analogues` calls this
-    lazily and only once per distinct calendar period actually needed, so
-    wiring in a real implementation here is the only change required to
-    switch the search over to standardized anomalies.
+    years) hasn't been computed yet. That's a separate pass over
+    ANALOGUE_FEATURES read from ARCO-ERA5, deferred for now.
+    `find_k_nearest_analogues` calls this lazily and only once per distinct
+    calendar period actually needed, so wiring in a real implementation here
+    is the only change required to switch the search over to standardized
+    anomalies.
     """
     raise NotImplementedError(
         "load_climatology() is not implemented yet -- climatology stats "
         "(per-cell mean/std over the archive years) still need to be "
-        "computed from the decoded latents. Pass use_anomalies=False to "
-        "find_k_nearest_analogues() to search on raw latents until then."
+        "computed from ARCO-ERA5. Pass use_anomalies=False to "
+        "find_k_nearest_analogues() to search on raw fields until then."
     )
 
 
 def _feature_vector(
-    s3,
     timestamp: str,
     region: Optional[Tuple[float, float, int]],
     use_anomalies: bool,
     climatology_cache: dict,
 ) -> np.ndarray:
-    """Load one timestamp's latent and reduce it to the flat vector used
-    for distance comparison: crop (if `region` given), then anomalize +
-    standardize (if `use_anomalies`)."""
-    latent = _load_latent(s3, timestamp)
+    """Load one timestamp's ANALOGUE_FEATURES and reduce it to the flat
+    vector used for distance comparison: crop (if `region` given), then
+    anomalize + standardize (if `use_anomalies`)."""
+    fields = _load_fields(timestamp)
 
     if region is not None:
         lat, lon, pad = region
         lat_idx, lon_idx = _latlon_to_idx(lat, lon)
-        latent = _crop(latent, lat_idx, lon_idx, pad)
+        fields = _crop(fields, lat_idx, lon_idx, pad)
 
     if use_anomalies:
         period_key = timestamp  # TODO: bucket by day-of-year/month once load_climatology is real
@@ -160,11 +214,12 @@ def _feature_vector(
                 std = _crop(std, lat_idx, lon_idx, pad)
             climatology_cache[period_key] = (mean, std)
         mean, std = climatology_cache[period_key]
-        latent = standardize(anomalize(latent, mean), std)
+        fields = standardize(anomalize(fields, mean), std)
 
-    return latent.reshape(-1)
+    return fields.reshape(-1)
 
 
+@log_usage
 def find_k_nearest_analogues(
     query_timestamp: str,
     k: int = 10,
@@ -175,37 +230,45 @@ def find_k_nearest_analogues(
 ) -> List[Tuple[str, float]]:
     """Find the k nearest analogues to `query_timestamp` by Euclidean distance.
 
+    Decorated with @log_usage (modules/profiling.py): logs wall time,
+    process RSS before/after, and hardware_info() to profiling.USAGE_LOG.
+    This single call covers both the internal prefetch (cold: dominated by
+    network) and the distance scan (warm: ~0.01-0.1s regardless of pool
+    size, measured) -- split USAGE_LOG's own prefetch_candidates record out
+    first if you need the two phases' costs separately.
+
     Parameters
     ----------
-    query_timestamp : "YYYY-MM-DDTHH:MM:SS" -- must already be decoded in S3.
+    query_timestamp : "YYYY-MM-DDTHH:MM:SS" -- must fall within ARCO-ERA5's
+        covered range (1940-01-01 through its rolling recent cutoff).
     k : how many analogues to return.
-    candidate_timestamps : pool to search within. Defaults to every decoded
-        timestamp in the bucket (a fresh S3 listing) if not given -- pass a
-        smaller pool explicitly to control cost/time.
+    candidate_timestamps : pool to search within. Defaults to every
+        6-hourly timestamp ARCO-ERA5 covers (list_candidate_timestamps())
+        if not given -- pass a smaller pool explicitly to control cost/time.
     region : optional (lat, lon, pad_cells). If given, restricts the
         distance comparison to a square patch centered on that lat/lon
         (pad_cells=2 -> 5x5 patch) instead of the full global field.
     exclude_self : drop the query timestamp from its own results.
     use_anomalies : if True (default), compare standardized anomalies
         (anomalize() then standardize(), via load_climatology()) instead of
-        raw latents. Currently requires load_climatology() to be
-        implemented -- pass False to search on raw latents until then.
+        raw fields. Currently requires load_climatology() to be
+        implemented -- pass False to search on raw fields until then.
 
     Returns
     -------
     List of (timestamp, distance), sorted closest (smallest distance) first.
     """
-    s3 = boto3.client("s3")
-    candidates = candidate_timestamps if candidate_timestamps is not None else list_candidate_timestamps(s3)
+    candidates = candidate_timestamps if candidate_timestamps is not None else list_candidate_timestamps()
     climatology_cache: dict = {}
 
-    query_vec = _feature_vector(s3, query_timestamp, region, use_anomalies, climatology_cache)
+    _prefetch(sorted({query_timestamp, *candidates}))
+    query_vec = _feature_vector(query_timestamp, region, use_anomalies, climatology_cache)
 
     heap = []  # max-heap (via negated distance) of the k best seen so far
     for ts in candidates:
         if exclude_self and ts == query_timestamp:
             continue
-        vec = _feature_vector(s3, ts, region, use_anomalies, climatology_cache)
+        vec = _feature_vector(ts, region, use_anomalies, climatology_cache)
         dist = float(np.linalg.norm(query_vec - vec))
 
         if len(heap) < k:

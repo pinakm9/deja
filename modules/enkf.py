@@ -254,7 +254,7 @@ def run_enkf():
     base.ANALOGUES_NC = ANALOGUES_OUT_NC
     base.OUT_NC = OUT_NC
     base.RESULTS_JSON = RESULTS_JSON
-    base.K_S = min(base.K_S, K - 1)  # PCA can't exceed n_analogues - 1 components
+    base.K_S = K - 1  # use the max PCA dims the K analogues can support, not enkf_single_check.py's fixed 8
     base.main()
 
 
