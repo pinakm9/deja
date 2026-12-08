@@ -137,7 +137,9 @@ def fetch_field(timestamp: str, variable: str, level: Optional[int] = None, path
     store_for_timestamp(timestamp) -- auto-picks FULL_ARCO_ERA5_PATH for a
     date past wb13's coverage, so a candidate pool spanning the cutoff (e.g.
     a 2023 cyclone) just works without the caller tracking stores itself."""
-    da = dataset(path or store_for_timestamp(timestamp))[variable].sel(time=np.datetime64(timestamp))
+    da = dataset(path or store_for_timestamp(timestamp))[variable]
+    if "time" in da.dims:
+        da = da.sel(time=np.datetime64(timestamp))
     if level is not None:
         da = da.sel(level=level)
     return regrid_to_1deg(da.values.astype(np.float32))
