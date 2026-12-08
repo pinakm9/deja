@@ -7,11 +7,18 @@ variables instead of a learned 256-channel compressed representation.
 ANALOGUE_FEATURES (below) is the feature vector the k-NN distance is
 computed on: Z500 (geopotential at 500 hPa) is the classical synoptic-
 pattern analogue variable (Lorenz-style analogue forecasting); MSLP adds the
-surface pressure/storm signature; U850/V850 add the low-level steering flow,
-which matters most for the Bay-of-Bengal cyclone analogues this project
-actually uses this for (modules/bob_experiment.py). Adjust the list below to
-add/drop variables -- everything downstream (crop, anomalize, standardize,
-the k-NN search itself) is agnostic to what's in it.
+surface pressure/storm signature; U850/V850 add the low-level steering flow;
+SST adds the thermodynamic fuel source and total_column_water_vapour adds
+the moisture environment ("precipitable water") -- these last two matter for
+matching a cyclone's intensification potential, not just the ambient
+circulation pattern the first four capture, for the Bay-of-Bengal cyclone
+analogues this project actually uses this for (modules/bob_experiment.py).
+Both are surface (no-level) variables, so they're cheap to fetch relative
+to the four pressure-level variables above (see era5_source.py's
+performance note -- a surface fetch runs ~7-9x faster than a level fetch
+here, since there's no vertical-level dimension to select from). Adjust the
+list below to add/drop variables -- everything downstream (crop, anomalize,
+standardize, the k-NN search itself) is agnostic to what's in it.
 
 This does a brute-force scan over candidate timestamps and returns the k
 closest to a query timestamp by Euclidean distance on the stacked feature
@@ -46,6 +53,8 @@ ANALOGUE_FEATURES: List[Tuple[str, Optional[int]]] = [
     ("mean_sea_level_pressure", None),
     ("u_component_of_wind", 850),
     ("v_component_of_wind", 850),
+    ("sea_surface_temperature", None),  # thermodynamic fuel source for the storm
+    ("total_column_water_vapour", None),  # moisture environment ("precipitable water")
 ]
 
 FEATURE_SHAPE = (len(ANALOGUE_FEATURES),) + era5_source.GRID_SHAPE  # (channels, 181, 360)
@@ -171,33 +180,76 @@ def standardize(anomaly: np.ndarray, climatology_std: np.ndarray) -> np.ndarray:
 
 def load_climatology(timestamp: str) -> Tuple[np.ndarray, np.ndarray]:
     """Return (mean, std), each FEATURE_SHAPE, for the calendar period
-    `timestamp` falls in (e.g. day-of-year or month -- not yet decided).
+    `timestamp` falls in, computed from the *full* archive (all years,
+    every calendar period) rather than from one search's own candidate
+    pool.
 
-    Not implemented: climatology (per-cell mean/std across the archive
-    years) hasn't been computed yet. That's a separate pass over
-    ANALOGUE_FEATURES read from ARCO-ERA5, deferred for now.
-    `find_k_nearest_analogues` calls this lazily and only once per distinct
-    calendar period actually needed, so wiring in a real implementation here
-    is the only change required to switch the search over to standardized
-    anomalies.
+    Not implemented: that full-archive pass over ANALOGUE_FEATURES hasn't
+    been run yet, and isn't needed for find_k_nearest_analogues's default
+    path any more -- see _pool_climatology(), which it uses instead. Keep
+    this around for a use case that needs climatology independent of any
+    particular search's pool (e.g. comparing distances across different
+    candidate pools on a common footing).
     """
     raise NotImplementedError(
-        "load_climatology() is not implemented yet -- climatology stats "
-        "(per-cell mean/std over the archive years) still need to be "
-        "computed from ARCO-ERA5. Pass use_anomalies=False to "
-        "find_k_nearest_analogues() to search on raw fields until then."
+        "load_climatology() (full-archive climatology) is not implemented "
+        "-- find_k_nearest_analogues() no longer needs it (it uses "
+        "_pool_climatology() over its own candidate pool instead); this "
+        "stub is only for a future use case needing archive-wide stats."
     )
+
+
+def _pool_climatology(
+    timestamps: List[str],
+    region: Optional[Tuple[float, float, int]],
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Per-cell (mean, std) of ANALOGUE_FEATURES across `timestamps`, after
+    cropping to `region` if given. Used as a stand-in climatology: since
+    bob_select_era5.py's candidate pools are already a +-window around one
+    calendar date across years, the pool itself *is* that date's climate
+    sample -- no separate full-archive pass (load_climatology(), still
+    unimplemented) is needed, and no extra network fetches either, since
+    every timestamp here was already pulled in by the caller's _prefetch.
+
+    Subtracting this per-cell mean and dividing by its per-cell std does
+    two things at once: removes each cell's local seasonal/climatological
+    level (anomalize) and puts every variable on a common per-cell scale
+    (standardize), so geopotential's ~1e4-1e5 m^2/s^2 magnitude no longer
+    swamps total_column_water_vapour's ~10 kg/m^2 in the Euclidean
+    distance.
+    """
+    accum = None
+    accum_sq = None
+    n = 0
+    for ts in timestamps:
+        fields = _load_fields(ts)
+        if region is not None:
+            lat, lon, pad = region
+            lat_idx, lon_idx = _latlon_to_idx(lat, lon)
+            fields = _crop(fields, lat_idx, lon_idx, pad)
+        fields = fields.astype(np.float64)
+        if accum is None:
+            accum = np.zeros_like(fields)
+            accum_sq = np.zeros_like(fields)
+        accum += fields
+        accum_sq += fields ** 2
+        n += 1
+    mean = accum / n
+    var = np.maximum(accum_sq / n - mean ** 2, 0.0)
+    std = np.sqrt(var)
+    std[std == 0] = 1.0  # a constant cell would otherwise divide by zero
+    return mean.astype(np.float32), std.astype(np.float32)
 
 
 def _feature_vector(
     timestamp: str,
     region: Optional[Tuple[float, float, int]],
-    use_anomalies: bool,
-    climatology_cache: dict,
+    pool_stats: Optional[Tuple[np.ndarray, np.ndarray]] = None,
 ) -> np.ndarray:
     """Load one timestamp's ANALOGUE_FEATURES and reduce it to the flat
     vector used for distance comparison: crop (if `region` given), then
-    anomalize + standardize (if `use_anomalies`)."""
+    anomalize + standardize against `pool_stats` (if given -- see
+    _pool_climatology)."""
     fields = _load_fields(timestamp)
 
     if region is not None:
@@ -205,15 +257,8 @@ def _feature_vector(
         lat_idx, lon_idx = _latlon_to_idx(lat, lon)
         fields = _crop(fields, lat_idx, lon_idx, pad)
 
-    if use_anomalies:
-        period_key = timestamp  # TODO: bucket by day-of-year/month once load_climatology is real
-        if period_key not in climatology_cache:
-            mean, std = load_climatology(timestamp)
-            if region is not None:
-                mean = _crop(mean, lat_idx, lon_idx, pad)
-                std = _crop(std, lat_idx, lon_idx, pad)
-            climatology_cache[period_key] = (mean, std)
-        mean, std = climatology_cache[period_key]
+    if pool_stats is not None:
+        mean, std = pool_stats
         fields = standardize(anomalize(fields, mean), std)
 
     return fields.reshape(-1)
@@ -249,26 +294,28 @@ def find_k_nearest_analogues(
         distance comparison to a square patch centered on that lat/lon
         (pad_cells=2 -> 5x5 patch) instead of the full global field.
     exclude_self : drop the query timestamp from its own results.
-    use_anomalies : if True (default), compare standardized anomalies
-        (anomalize() then standardize(), via load_climatology()) instead of
-        raw fields. Currently requires load_climatology() to be
-        implemented -- pass False to search on raw fields until then.
+    use_anomalies : if True (default), standardize to per-cell anomalies
+        against this search's own candidate pool (_pool_climatology() --
+        mean/std over `candidate_timestamps` + the query, no extra
+        fetches) instead of comparing raw fields. Pass False to search on
+        raw fields instead.
 
     Returns
     -------
     List of (timestamp, distance), sorted closest (smallest distance) first.
     """
     candidates = candidate_timestamps if candidate_timestamps is not None else list_candidate_timestamps()
-    climatology_cache: dict = {}
+    all_timestamps = sorted({query_timestamp, *candidates})
 
-    _prefetch(sorted({query_timestamp, *candidates}))
-    query_vec = _feature_vector(query_timestamp, region, use_anomalies, climatology_cache)
+    _prefetch(all_timestamps)
+    pool_stats = _pool_climatology(all_timestamps, region) if use_anomalies else None
+    query_vec = _feature_vector(query_timestamp, region, pool_stats)
 
     heap = []  # max-heap (via negated distance) of the k best seen so far
     for ts in candidates:
         if exclude_self and ts == query_timestamp:
             continue
-        vec = _feature_vector(ts, region, use_anomalies, climatology_cache)
+        vec = _feature_vector(ts, region, pool_stats)
         dist = float(np.linalg.norm(query_vec - vec))
 
         if len(heap) < k:

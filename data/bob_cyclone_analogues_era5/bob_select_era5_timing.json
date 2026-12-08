@@ -1,0 +1,132 @@
+[
+  {
+    "label": "pilot",
+    "n_cyclones": 2,
+    "total_elapsed_s": 1305.2534456253052,
+    "timing": [
+      {
+        "name": "UNNAMED_1999298N12099",
+        "elapsed_s": 667.6142778396606,
+        "candidate_pool_size": 1936
+      },
+      {
+        "name": "AMPHAN_2020136N10088",
+        "elapsed_s": 637.6375124454498,
+        "candidate_pool_size": 1936
+      }
+    ],
+    "hardware": {
+      "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+      "processor": "x86_64",
+      "python_version": "3.13.18",
+      "cpu_count": 8,
+      "on_colab": true,
+      "total_ram_gb": 51.0
+    }
+  },
+  {
+    "label": "run",
+    "n_cyclones": 20,
+    "total_elapsed_s": 5530.4885494709015,
+    "timing": [
+      {
+        "name": "UNNAMED_1990124N09088",
+        "elapsed_s": 641.6206140518188,
+        "candidate_pool_size": 1936
+      },
+      {
+        "name": "UNNAMED_1991113N10091",
+        "elapsed_s": 597.1265277862549,
+        "candidate_pool_size": 1936
+      },
+      {
+        "name": "UNNAMED_1982120N11083",
+        "elapsed_s": 42.389885902404785,
+        "candidate_pool_size": 1936
+      },
+      {
+        "name": "UNNAMED_1984314N09088",
+        "elapsed_s": 700.2422060966492,
+        "candidate_pool_size": 1936
+      },
+      {
+        "name": "UNNAMED_1984332N08086",
+        "elapsed_s": 700.3116693496704,
+        "candidate_pool_size": 1936
+      },
+      {
+        "name": "UNNAMED_1988327N06100",
+        "elapsed_s": 132.498783826828,
+        "candidate_pool_size": 1936
+      },
+      {
+        "name": "UNNAMED_1989143N17090",
+        "elapsed_s": 500.1654145717621,
+        "candidate_pool_size": 1936
+      },
+      {
+        "name": "GAY_1989305N07105",
+        "elapsed_s": 365.82672142982483,
+        "candidate_pool_size": 1936
+      },
+      {
+        "name": "UNNAMED_1994117N07096",
+        "elapsed_s": 39.56880569458008,
+        "candidate_pool_size": 1936
+      },
+      {
+        "name": "SIDR_2007314N10093",
+        "elapsed_s": 158.73397827148438,
+        "candidate_pool_size": 1936
+      },
+      {
+        "name": "PHAILIN_2013281N12098",
+        "elapsed_s": 713.9375083446503,
+        "candidate_pool_size": 1936
+      },
+      {
+        "name": "FANI_2019116N02090",
+        "elapsed_s": 32.75667381286621,
+        "candidate_pool_size": 1936
+      },
+      {
+        "name": "MOCHA_2023129N08091",
+        "elapsed_s": 61.34784531593323,
+        "candidate_pool_size": 1936
+      },
+      {
+        "name": "GIRI_2010293N17093",
+        "elapsed_s": 433.0753803253174,
+        "candidate_pool_size": 1936
+      },
+      {
+        "name": "FORREST_1992314N08141",
+        "elapsed_s": 214.56335616111755,
+        "candidate_pool_size": 1936
+      },
+      {
+        "name": "UNNAMED_1995323N05097",
+        "elapsed_s": 35.93707871437073,
+        "candidate_pool_size": 1936
+      },
+      {
+        "name": "UNNAMED_2000331N09092",
+        "elapsed_s": 63.5401349067688,
+        "candidate_pool_size": 1936
+      },
+      {
+        "name": "MALA_2006114N08090",
+        "elapsed_s": 96.75521492958069,
+        "candidate_pool_size": 1936
+      }
+    ],
+    "hardware": {
+      "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+      "processor": "x86_64",
+      "python_version": "3.13.18",
+      "cpu_count": 8,
+      "on_colab": true,
+      "total_ram_gb": 51.0
+    }
+  }
+]

@@ -87,19 +87,36 @@ DEFAULT_MAX_WORKERS = 16  # see the performance note above; tune to taste/connec
 # with estimate_fetch_seconds(), don't divide/multiply it by worker count.
 MEASURED_CONCURRENT_SECONDS_PER_FETCH = 20.0 / 37
 
-_ds: Optional[xr.Dataset] = None
+# wb13's last available 6-hourly timestamp (its coverage ends 2023-01-10;
+# see module docstring). A query/candidate after this needs FULL_ARCO_ERA5_PATH.
+WB13_COVERAGE_END = "2023-01-10T18:00:00"
+
+_ds_cache: dict = {}  # keyed by path -- was a single Optional[xr.Dataset] (bug: a
+                      # second dataset(FULL_ARCO_ERA5_PATH) call after the default
+                      # had already opened silently returned the WRONG store).
 
 
 def dataset(path: str = ARCO_ERA5_PATH) -> xr.Dataset:
-    """Lazily opened, module-wide handle on an ERA5 zarr store (anonymous
-    GCS access). Opening only reads consolidated zarr metadata -- no
-    variable data is fetched until a slice of it is actually read. Pass
-    `path=FULL_ARCO_ERA5_PATH` for a level or date outside the default
-    wb13 store's coverage (see module docstring)."""
-    global _ds
-    if _ds is None:
-        _ds = xr.open_zarr(path, chunks=None, storage_options=dict(token="anon"))
-    return _ds
+    """Lazily opened handle on an ERA5 zarr store (anonymous GCS access),
+    cached per `path` so switching stores mid-run (see store_for_timestamp)
+    doesn't silently keep returning whichever one opened first. Opening
+    only reads consolidated zarr metadata -- no variable data is fetched
+    until a slice of it is actually read. Pass `path=FULL_ARCO_ERA5_PATH`
+    for a level or date outside the default wb13 store's coverage (see
+    module docstring)."""
+    if path not in _ds_cache:
+        _ds_cache[path] = xr.open_zarr(path, chunks=None, storage_options=dict(token="anon"))
+    return _ds_cache[path]
+
+
+def store_for_timestamp(timestamp: str) -> str:
+    """Which store covers `timestamp`: the faster default wb13 store if
+    it's within wb13's coverage (through WB13_COVERAGE_END), else
+    FULL_ARCO_ERA5_PATH. `fetch_field` uses this automatically when no
+    explicit `path` is given, so callers (including analogue_search.py,
+    which never passes `path`) transparently get the right store per
+    timestamp without needing to know about the wb13/full split."""
+    return ARCO_ERA5_PATH if timestamp <= WB13_COVERAGE_END else FULL_ARCO_ERA5_PATH
 
 
 def regrid_to_1deg(arr_721x1440: np.ndarray) -> np.ndarray:
@@ -110,13 +127,17 @@ def regrid_to_1deg(arr_721x1440: np.ndarray) -> np.ndarray:
     return sub[::-1, :].copy()
 
 
-def fetch_field(timestamp: str, variable: str, level: Optional[int] = None) -> np.ndarray:
+def fetch_field(timestamp: str, variable: str, level: Optional[int] = None, path: Optional[str] = None) -> np.ndarray:
     """One ERA5 field at one timestamp, regridded to 1 deg: (181, 360)
     float32. `level` (hPa) is required for pressure-level variables
     (geopotential, temperature, u/v/w, specific_humidity, ...) and must be
     omitted for surface variables (mean_sea_level_pressure, 2m_temperature,
-    10m_u/v_component_of_wind, land_sea_mask, geopotential_at_surface, ...)."""
-    da = dataset()[variable].sel(time=np.datetime64(timestamp))
+    10m_u/v_component_of_wind, land_sea_mask, geopotential_at_surface, ...).
+    `path`: which zarr store to read from; defaults (None) to
+    store_for_timestamp(timestamp) -- auto-picks FULL_ARCO_ERA5_PATH for a
+    date past wb13's coverage, so a candidate pool spanning the cutoff (e.g.
+    a 2023 cyclone) just works without the caller tracking stores itself."""
+    da = dataset(path or store_for_timestamp(timestamp))[variable].sel(time=np.datetime64(timestamp))
     if level is not None:
         da = da.sel(level=level)
     return regrid_to_1deg(da.values.astype(np.float32))
@@ -135,13 +156,14 @@ def fetch_field_cached(
     """fetch_field(), but persisted to a local .npy keyed by (variable, level,
     timestamp) -- a repeat request for the same field (e.g. a candidate
     timestamp shared by two different queries/cyclones) is a local disk
-    read instead of a ~9.4s remote chunk fetch."""
-    path = _cache_path(cache_dir, variable, level, timestamp)
-    if os.path.exists(path):
-        return np.load(path)
+    read instead of a ~9.4s remote chunk fetch. Store selection (wb13 vs.
+    FULL_ARCO_ERA5_PATH) is automatic per timestamp -- see fetch_field."""
+    cache_path = _cache_path(cache_dir, variable, level, timestamp)
+    if os.path.exists(cache_path):
+        return np.load(cache_path)
     field = fetch_field(timestamp, variable, level)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    np.save(path, field)
+    os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+    np.save(cache_path, field)
     return field
 
 

@@ -6,3 +6,6 @@ __pycache__/
 *.npz
 .venv/
 venv/
+data/graphcast_checkpoint_cache/
+data/bob_cyclone_enkf_era5/rollout_cache/
+data/era5_cache/
