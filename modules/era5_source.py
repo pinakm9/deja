@@ -62,6 +62,7 @@ pays the fetch cost at most once per distinct (variable, level, timestamp),
 never per query.
 """
 import os
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import List, Optional, Tuple
@@ -127,6 +128,25 @@ def regrid_to_1deg(arr_721x1440: np.ndarray) -> np.ndarray:
     return sub[::-1, :].copy()
 
 
+_PRECIP_ACCUM_RE = re.compile(r"^total_precipitation_(\d+)hr$")
+
+
+def _derive_precip_accum(timestamp: str, hours: int, path: str) -> np.ndarray:
+    """GraphCast's schema wants `total_precipitation_{hours}hr`: the sum of
+    ERA5's raw hourly `total_precipitation` over the `hours` hours ending at
+    `timestamp` (ERA5's own accumulation convention). WeatherBench2's
+    6-hourly wb13 store (ARCO_ERA5_PATH) already provides this precomputed
+    under that exact name -- fetch_field reads it directly and never calls
+    this. Only FULL_ARCO_ERA5_PATH (ERA5's native 1-hourly archive, used for
+    dates past wb13's 2023-01-10 cutoff) lacks it, so this derives it from
+    `hours` consecutive hourly reads there."""
+    ds = dataset(path)
+    end = np.datetime64(timestamp)
+    times = end - np.arange(hours - 1, -1, -1).astype("timedelta64[h]")
+    da = ds["total_precipitation"].sel(time=times).sum(dim="time")
+    return regrid_to_1deg(da.values.astype(np.float32))
+
+
 def fetch_field(timestamp: str, variable: str, level: Optional[int] = None, path: Optional[str] = None) -> np.ndarray:
     """One ERA5 field at one timestamp, regridded to 1 deg: (181, 360)
     float32. `level` (hPa) is required for pressure-level variables
@@ -136,8 +156,15 @@ def fetch_field(timestamp: str, variable: str, level: Optional[int] = None, path
     `path`: which zarr store to read from; defaults (None) to
     store_for_timestamp(timestamp) -- auto-picks FULL_ARCO_ERA5_PATH for a
     date past wb13's coverage, so a candidate pool spanning the cutoff (e.g.
-    a 2023 cyclone) just works without the caller tracking stores itself."""
-    da = dataset(path or store_for_timestamp(timestamp))[variable]
+    a 2023 cyclone) just works without the caller tracking stores itself.
+    A `total_precipitation_{N}hr` variable not carried by that store (see
+    _derive_precip_accum) is derived rather than failing outright."""
+    store_path = path or store_for_timestamp(timestamp)
+    ds = dataset(store_path)
+    m = _PRECIP_ACCUM_RE.match(variable)
+    if m and variable not in ds.data_vars:
+        return _derive_precip_accum(timestamp, int(m.group(1)), store_path)
+    da = ds[variable]
     if "time" in da.dims:
         da = da.sel(time=np.datetime64(timestamp))
     if level is not None:
