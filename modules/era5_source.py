@@ -139,12 +139,22 @@ def _derive_precip_accum(timestamp: str, hours: int, path: str) -> np.ndarray:
     under that exact name -- fetch_field reads it directly and never calls
     this. Only FULL_ARCO_ERA5_PATH (ERA5's native 1-hourly archive, used for
     dates past wb13's 2023-01-10 cutoff) lacks it, so this derives it from
-    `hours` consecutive hourly reads there."""
+    `hours` consecutive hourly reads there. Uses positional (isel) lookup,
+    not .sel(time=[...]): FULL_ARCO_ERA5_PATH's time index has duplicate
+    timestamps (a known quirk of that archive), and pandas refuses a
+    multi-label .sel against a non-unique index."""
     ds = dataset(path)
+    time_vals = ds["time"].values
     end = np.datetime64(timestamp)
-    times = end - np.arange(hours - 1, -1, -1).astype("timedelta64[h]")
-    da = ds["total_precipitation"].sel(time=times).sum(dim="time")
-    return regrid_to_1deg(da.values.astype(np.float32))
+    total = None
+    for offset in np.arange(hours - 1, -1, -1).astype("timedelta64[h]"):
+        t = end - offset
+        idx = np.searchsorted(time_vals, t)
+        if idx >= len(time_vals) or time_vals[idx] != t:
+            raise KeyError(f"timestamp {t} not found in {path}")
+        arr = ds["total_precipitation"].isel(time=idx).values.astype(np.float64)
+        total = arr if total is None else total + arr
+    return regrid_to_1deg(total.astype(np.float32))
 
 
 def fetch_field(timestamp: str, variable: str, level: Optional[int] = None, path: Optional[str] = None) -> np.ndarray:
