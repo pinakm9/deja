@@ -65,7 +65,7 @@ import os
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import xarray as xr
@@ -228,6 +228,93 @@ def fetch_fields_concurrent(
     call instead of a one-off print in some other script."""
     with ThreadPoolExecutor(max_workers=max_workers) as ex:
         return list(ex.map(lambda ts: fetch_field_cached(ts, variable, level, cache_dir), timestamps))
+
+
+def fetch_field_all_levels(
+    timestamp: str,
+    variable: str,
+    levels: List[int],
+    path: Optional[str] = None,
+) -> Dict[int, np.ndarray]:
+    """Every one of `levels` for one pressure-level ERA5 field at one
+    timestamp, in a single chunk read -- the fix for fetch_field's
+    redundant-chunk problem: wb13 (and FULL_ARCO_ERA5_PATH) chunk a
+    pressure-level variable as one chunk per timestep covering *every*
+    level already (measured: wb13's `temperature`/`geopotential` chunks are
+    (1, 13, 721, 1440)), so asking for one level via fetch_field still
+    downloads+decompresses that whole chunk, then discards every level but
+    the one requested. Calling fetch_field once per level (as
+    bob_enkf_era5.py's _prefetch_window() used to) therefore re-fetches the
+    *same* chunk once per level -- 13x more GCS reads than necessary for a
+    13-level variable. This reads the chunk once and slices every
+    requested level out of that one decompressed array instead. Returns
+    {level: (181, 360) float32 array}, regridded like fetch_field."""
+    store_path = path or store_for_timestamp(timestamp)
+    ds = dataset(store_path)
+    da = ds[variable]
+    if "time" in da.dims:
+        da = da.sel(time=np.datetime64(timestamp))
+    arr = da.sel(level=levels).values.astype(np.float32)  # one chunk read, (n_levels, 721, 1440)
+    return {lvl: regrid_to_1deg(arr[i]) for i, lvl in enumerate(levels)}
+
+
+def fetch_field_cached_all_levels(
+    timestamp: str,
+    variable: str,
+    levels: List[int],
+    cache_dir: str = DEFAULT_CACHE_DIR,
+) -> Dict[int, np.ndarray]:
+    """fetch_field_all_levels(), but persisted to per-level .npy files under
+    `cache_dir` -- same on-disk layout as fetch_field_cached/_cache_path,
+    so a later fetch_field_cached(ts, variable, one_level) call (what the
+    rollout/EnKF/analogue code already does downstream, one level at a
+    time) is a cache hit regardless of whether this function or
+    fetch_field_cached originally populated it. If every requested level
+    is already cached, this is `len(levels)` local disk reads and no
+    network/chunk fetch at all; otherwise it fetches *all* `levels` in one
+    chunk read and caches each one -- even already-cached levels, which is
+    a cheap redundant disk write, never a redundant network fetch."""
+    cache_paths = {lvl: _cache_path(cache_dir, variable, lvl, timestamp) for lvl in levels}
+    if all(os.path.exists(p) for p in cache_paths.values()):
+        return {lvl: np.load(p) for lvl, p in cache_paths.items()}
+    fields = fetch_field_all_levels(timestamp, variable, levels)
+    for lvl, field in fields.items():
+        os.makedirs(os.path.dirname(cache_paths[lvl]), exist_ok=True)
+        np.save(cache_paths[lvl], field)
+    return fields
+
+
+@log_usage
+def fetch_levels_concurrent(
+    timestamps: List[str],
+    variable: str,
+    levels: List[int],
+    max_workers: int = DEFAULT_MAX_WORKERS,
+    cache_dir: str = DEFAULT_CACHE_DIR,
+) -> None:
+    """fetch_fields_concurrent(), but warms the cache for every one of
+    `levels` at once per timestamp instead of one fetch_fields_concurrent
+    call per level -- see fetch_field_cached_all_levels for why that
+    matters: a 13-level variable prefetched the old way (one
+    fetch_fields_concurrent call per level, as bob_enkf_era5.py's
+    _prefetch_window() used to) re-downloads and re-decompresses the same
+    per-timestep chunk 13 times, since wb13/FULL_ARCO_ERA5_PATH already
+    bundle every level of a timestep into one chunk. Calling this once per
+    (variable, timestamps) with all 13 `levels` instead should cut that
+    variable's prefetch time by roughly an order of magnitude for the same
+    GCS egress as a single old per-level call.
+
+    Returns nothing: this is a prefetch warmer, not a data-return API --
+    callers read individual levels back out via fetch_field_cached, same
+    as after fetch_fields_concurrent, since both populate the identical
+    on-disk cache layout.
+
+    Decorated with @log_usage like fetch_fields_concurrent, so its [usage]
+    line is directly comparable to the old per-level call's: expect ~13x
+    fewer (but individually ~as-long) log lines for the same variable, not
+    13x more total time."""
+    with ThreadPoolExecutor(max_workers=max_workers) as ex:
+        list(ex.map(lambda ts: fetch_field_cached_all_levels(ts, variable, levels, cache_dir), timestamps))
 
 
 def estimate_fetch_seconds(

@@ -178,15 +178,23 @@ def _build_window_ds(t0_str: str) -> xr.Dataset:
 def _prefetch_window(timestamps):
     """Warm era5_source's on-disk cache for every distinct timestamp this
     rollout batch needs, across every VAR_LIST (variable, level) pair,
-    concurrently -- same rationale as analogue_search._prefetch."""
+    concurrently -- same rationale as analogue_search._prefetch.
+
+    Uses fetch_levels_concurrent (one chunk read per timestamp, every
+    LEVELS value at once) for LEVEL_VARS rather than one
+    fetch_fields_concurrent call per level: wb13/FULL_ARCO_ERA5_PATH
+    already chunk a pressure-level variable as one chunk per timestep
+    covering every level, so looping fetch_fields_concurrent per level (as
+    this used to) re-downloaded and re-decompressed that same chunk once
+    per level -- 13x more GCS reads than necessary. See era5_source's
+    fetch_levels_concurrent docstring."""
     all_window_ts = sorted({
         (datetime.datetime.fromisoformat(ts) + datetime.timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%S")
         for ts in timestamps for h in WINDOW_HOURS
     })
     for var in VAR_LIST:
         if var in LEVEL_VARS:
-            for lvl in LEVELS:
-                era5_source.fetch_fields_concurrent(all_window_ts, var, lvl)
+            era5_source.fetch_levels_concurrent(all_window_ts, var, LEVELS)
         else:
             era5_source.fetch_fields_concurrent(all_window_ts, var)
     era5_source.fetch_fields_concurrent([all_window_ts[0]], "geopotential_at_surface")
