@@ -1,0 +1,344 @@
+{
+  "global": {
+    "per_variable": {
+      "2m_temperature": {
+        "n": 20,
+        "rmse_raw_mean": 0.7448710829019547,
+        "rmse_raw_std": 0.09781874559400959,
+        "rmse_enkf_mean": 0.7488084018230439,
+        "rmse_enkf_std": 0.09543919917091306,
+        "pct_change_mean": 0.5842630459839249,
+        "pct_change_std": 1.4105213442444136
+      },
+      "mean_sea_level_pressure": {
+        "n": 20,
+        "rmse_raw_mean": 48.47711887359619,
+        "rmse_raw_std": 9.732564602362046,
+        "rmse_enkf_mean": 49.03828163146973,
+        "rmse_enkf_std": 9.737469156648315,
+        "pct_change_mean": 1.225862544704351,
+        "pct_change_std": 2.484250514474563
+      },
+      "10m_u_component_of_wind": {
+        "n": 20,
+        "rmse_raw_mean": 0.8414535254240036,
+        "rmse_raw_std": 0.13671891788474974,
+        "rmse_enkf_mean": 0.8432777643203735,
+        "rmse_enkf_std": 0.13711729875336276,
+        "pct_change_mean": 0.22073473710002264,
+        "pct_change_std": 1.4660998137652856
+      },
+      "10m_v_component_of_wind": {
+        "n": 20,
+        "rmse_raw_mean": 0.8321286261081695,
+        "rmse_raw_std": 0.11416539439760054,
+        "rmse_enkf_mean": 0.8406707108020782,
+        "rmse_enkf_std": 0.11303700968752263,
+        "pct_change_mean": 1.0957279567155056,
+        "pct_change_std": 2.5834539975002566
+      },
+      "total_precipitation_6hr": {
+        "n": 20,
+        "rmse_raw_mean": 0.0019632358103990554,
+        "rmse_raw_std": 0.00047890920599727286,
+        "rmse_enkf_mean": 0.0019746064324863257,
+        "rmse_enkf_std": 0.00047939405436837196,
+        "pct_change_mean": 0.6000416008931493,
+        "pct_change_std": 0.8223700766629343
+      },
+      "temperature": {
+        "n": 20,
+        "rmse_raw_mean": 0.6461219877004624,
+        "rmse_raw_std": 0.05880039214679431,
+        "rmse_enkf_mean": 0.6490832716226578,
+        "rmse_enkf_std": 0.060463368134839435,
+        "pct_change_mean": 0.4463045918992366,
+        "pct_change_std": 1.5265774138151764
+      },
+      "geopotential": {
+        "n": 20,
+        "rmse_raw_mean": 45.217977905273436,
+        "rmse_raw_std": 6.021809332528327,
+        "rmse_enkf_mean": 45.32967662811279,
+        "rmse_enkf_std": 6.025257336576318,
+        "pct_change_mean": 0.27875794409892096,
+        "pct_change_std": 3.341746788024514
+      },
+      "u_component_of_wind": {
+        "n": 20,
+        "rmse_raw_mean": 2.0170134127140047,
+        "rmse_raw_std": 0.2347311016453431,
+        "rmse_enkf_mean": 2.038907289505005,
+        "rmse_enkf_std": 0.2438799592511493,
+        "pct_change_mean": 1.0529597436772506,
+        "pct_change_std": 1.0430791420196848
+      },
+      "v_component_of_wind": {
+        "n": 20,
+        "rmse_raw_mean": 1.9782107412815093,
+        "rmse_raw_std": 0.18646080507895768,
+        "rmse_enkf_mean": 1.9934318840503693,
+        "rmse_enkf_std": 0.19609172449165144,
+        "pct_change_mean": 0.733928031920716,
+        "pct_change_std": 1.1098539443931557
+      },
+      "vertical_velocity": {
+        "n": 20,
+        "rmse_raw_mean": 0.15476111322641373,
+        "rmse_raw_std": 0.03182703660229939,
+        "rmse_enkf_mean": 0.15565550960600377,
+        "rmse_enkf_std": 0.03154176553273528,
+        "pct_change_mean": 0.638903064350238,
+        "pct_change_std": 0.698832157024485
+      },
+      "specific_humidity": {
+        "n": 20,
+        "rmse_raw_mean": 0.0004966584267094732,
+        "rmse_raw_std": 6.262304534926025e-05,
+        "rmse_enkf_mean": 0.0005002830381272361,
+        "rmse_enkf_std": 6.19265103015696e-05,
+        "pct_change_mean": 0.7577341882875659,
+        "pct_change_std": 0.6841698243009977
+      }
+    },
+    "alpha_lambda": {
+      "n": 20,
+      "alpha_star_mean": 0.5892295648755347,
+      "alpha_star_std": 0.09641382620586654,
+      "alpha_star_min": 0.3763572237455181,
+      "alpha_star_max": 0.7426181011667649,
+      "lambda_star_mean": 2488.522114817024,
+      "lambda_star_std": 1743.776607317179,
+      "lambda_star_min": 489.0571429106619,
+      "lambda_star_max": 5264.467317398014
+    }
+  },
+  "bob": {
+    "per_variable": {
+      "2m_temperature": {
+        "n": 20,
+        "rmse_raw_mean": 0.7448710829019547,
+        "rmse_raw_std": 0.09781874559400959,
+        "rmse_enkf_mean": 0.7478089451789856,
+        "rmse_enkf_std": 0.09733978227208291,
+        "pct_change_mean": 0.43041756119720087,
+        "pct_change_std": 1.4912141527717504
+      },
+      "mean_sea_level_pressure": {
+        "n": 20,
+        "rmse_raw_mean": 48.47711887359619,
+        "rmse_raw_std": 9.732564602362046,
+        "rmse_enkf_mean": 48.787218284606936,
+        "rmse_enkf_std": 9.700757146623877,
+        "pct_change_mean": 0.7511115126205549,
+        "pct_change_std": 3.4968357421683627
+      },
+      "10m_u_component_of_wind": {
+        "n": 20,
+        "rmse_raw_mean": 0.8414535254240036,
+        "rmse_raw_std": 0.13671891788474974,
+        "rmse_enkf_mean": 0.8490408688783646,
+        "rmse_enkf_std": 0.1366018979667125,
+        "pct_change_mean": 0.9375159729222654,
+        "pct_change_std": 1.6308491964060432
+      },
+      "10m_v_component_of_wind": {
+        "n": 20,
+        "rmse_raw_mean": 0.8321286261081695,
+        "rmse_raw_std": 0.11416539439760054,
+        "rmse_enkf_mean": 0.8394572138786316,
+        "rmse_enkf_std": 0.11961067905474751,
+        "pct_change_mean": 0.8414257644820446,
+        "pct_change_std": 1.7851416802062239
+      },
+      "total_precipitation_6hr": {
+        "n": 20,
+        "rmse_raw_mean": 0.0019632358103990554,
+        "rmse_raw_std": 0.00047890920599727286,
+        "rmse_enkf_mean": 0.00198485788423568,
+        "rmse_enkf_std": 0.0004836469479200044,
+        "pct_change_mean": 1.1216358900630459,
+        "pct_change_std": 1.183980173363959
+      },
+      "temperature": {
+        "n": 20,
+        "rmse_raw_mean": 0.6461219877004624,
+        "rmse_raw_std": 0.05880039214679431,
+        "rmse_enkf_mean": 0.6535717934370041,
+        "rmse_enkf_std": 0.0599510869785885,
+        "pct_change_mean": 1.1595869269995505,
+        "pct_change_std": 1.7436960046891523
+      },
+      "geopotential": {
+        "n": 20,
+        "rmse_raw_mean": 45.217977905273436,
+        "rmse_raw_std": 6.021809332528327,
+        "rmse_enkf_mean": 45.431932640075686,
+        "rmse_enkf_std": 5.887987396383239,
+        "pct_change_mean": 0.5577920114807826,
+        "pct_change_std": 3.345147524813952
+      },
+      "u_component_of_wind": {
+        "n": 20,
+        "rmse_raw_mean": 2.0170134127140047,
+        "rmse_raw_std": 0.2347311016453431,
+        "rmse_enkf_mean": 2.045186072587967,
+        "rmse_enkf_std": 0.24847724127723184,
+        "pct_change_mean": 1.3409051065173836,
+        "pct_change_std": 1.2319772212969722
+      },
+      "v_component_of_wind": {
+        "n": 20,
+        "rmse_raw_mean": 1.9782107412815093,
+        "rmse_raw_std": 0.18646080507895768,
+        "rmse_enkf_mean": 2.001284044981003,
+        "rmse_enkf_std": 0.19478991387115188,
+        "pct_change_mean": 1.144494286092209,
+        "pct_change_std": 0.8069067860696558
+      },
+      "vertical_velocity": {
+        "n": 20,
+        "rmse_raw_mean": 0.15476111322641373,
+        "rmse_raw_std": 0.03182703660229939,
+        "rmse_enkf_mean": 0.1562361478805542,
+        "rmse_enkf_std": 0.031882961521155065,
+        "pct_change_mean": 0.9860981845562723,
+        "pct_change_std": 0.8155308635840548
+      },
+      "specific_humidity": {
+        "n": 20,
+        "rmse_raw_mean": 0.0004966584267094732,
+        "rmse_raw_std": 6.262304534926025e-05,
+        "rmse_enkf_mean": 0.0005026613711379468,
+        "rmse_enkf_std": 6.401828453308829e-05,
+        "pct_change_mean": 1.1981919363166784,
+        "pct_change_std": 0.885819335563543
+      }
+    },
+    "alpha_lambda": {
+      "n": 20,
+      "alpha_star_mean": 0.6708643828932238,
+      "alpha_star_std": 0.09556023622726045,
+      "alpha_star_min": 0.41067505783830743,
+      "alpha_star_max": 0.7975335566335103,
+      "lambda_star_mean": 1495.1647577355593,
+      "lambda_star_std": 1310.3862827122564,
+      "lambda_star_min": 370.19558002641617,
+      "lambda_star_max": 5539.647640945534
+    }
+  },
+  "sameday": {
+    "per_variable": {
+      "2m_temperature": {
+        "n": 20,
+        "rmse_raw_mean": 0.7448710829019547,
+        "rmse_raw_std": 0.09781874559400959,
+        "rmse_enkf_mean": 0.7433338969945907,
+        "rmse_enkf_std": 0.09780150876351423,
+        "pct_change_mean": -0.20904836961509893,
+        "pct_change_std": 0.28163645493633943
+      },
+      "mean_sea_level_pressure": {
+        "n": 20,
+        "rmse_raw_mean": 48.47711887359619,
+        "rmse_raw_std": 9.732564602362046,
+        "rmse_enkf_mean": 48.341291427612305,
+        "rmse_enkf_std": 9.829565307147842,
+        "pct_change_mean": -0.3326401092998898,
+        "pct_change_std": 0.842117201170963
+      },
+      "10m_u_component_of_wind": {
+        "n": 20,
+        "rmse_raw_mean": 0.8414535254240036,
+        "rmse_raw_std": 0.13671891788474974,
+        "rmse_enkf_mean": 0.8392699956893921,
+        "rmse_enkf_std": 0.13723410102888395,
+        "pct_change_mean": -0.27296329650131174,
+        "pct_change_std": 0.24920780160003653
+      },
+      "10m_v_component_of_wind": {
+        "n": 20,
+        "rmse_raw_mean": 0.8321286261081695,
+        "rmse_raw_std": 0.11416539439760054,
+        "rmse_enkf_mean": 0.8300297826528549,
+        "rmse_enkf_std": 0.11432705801286178,
+        "pct_change_mean": -0.2563457096387662,
+        "pct_change_std": 0.30424904718791773
+      },
+      "total_precipitation_6hr": {
+        "n": 20,
+        "rmse_raw_mean": 0.0019632358103990554,
+        "rmse_raw_std": 0.00047890920599727286,
+        "rmse_enkf_mean": 0.0019626025983598082,
+        "rmse_enkf_std": 0.00047788705084472126,
+        "pct_change_mean": -0.020688410205761364,
+        "pct_change_std": 0.19851397629089385
+      },
+      "temperature": {
+        "n": 20,
+        "rmse_raw_mean": 0.6461219877004624,
+        "rmse_raw_std": 0.05880039214679431,
+        "rmse_enkf_mean": 0.6439801692962647,
+        "rmse_enkf_std": 0.05910757939688911,
+        "pct_change_mean": -0.33873970862549657,
+        "pct_change_std": 0.27978228467573135
+      },
+      "geopotential": {
+        "n": 20,
+        "rmse_raw_mean": 45.217977905273436,
+        "rmse_raw_std": 6.021809332528327,
+        "rmse_enkf_mean": 44.899081230163574,
+        "rmse_enkf_std": 6.047049438998913,
+        "pct_change_mean": -0.7249249482552635,
+        "pct_change_std": 0.9163827078656792
+      },
+      "u_component_of_wind": {
+        "n": 20,
+        "rmse_raw_mean": 2.0170134127140047,
+        "rmse_raw_std": 0.2347311016453431,
+        "rmse_enkf_mean": 2.016524064540863,
+        "rmse_enkf_std": 0.234659827906261,
+        "pct_change_mean": -0.023201034883813153,
+        "pct_change_std": 0.17550274328947923
+      },
+      "v_component_of_wind": {
+        "n": 20,
+        "rmse_raw_mean": 1.9782107412815093,
+        "rmse_raw_std": 0.18646080507895768,
+        "rmse_enkf_mean": 1.9784159719944001,
+        "rmse_enkf_std": 0.1869778352933045,
+        "pct_change_mean": 0.00797757488872002,
+        "pct_change_std": 0.12642861376058778
+      },
+      "vertical_velocity": {
+        "n": 20,
+        "rmse_raw_mean": 0.15476111322641373,
+        "rmse_raw_std": 0.03182703660229939,
+        "rmse_enkf_mean": 0.15474021062254906,
+        "rmse_enkf_std": 0.031844852826557954,
+        "pct_change_mean": -0.01563218294102007,
+        "pct_change_std": 0.07130699593051841
+      },
+      "specific_humidity": {
+        "n": 20,
+        "rmse_raw_mean": 0.0004966584267094732,
+        "rmse_raw_std": 6.262304534926025e-05,
+        "rmse_enkf_mean": 0.0004962987353792414,
+        "rmse_enkf_std": 6.258513861374137e-05,
+        "pct_change_mean": -0.07297560820635812,
+        "pct_change_std": 0.08257624709604766
+      }
+    },
+    "alpha_lambda": {
+      "n": 20,
+      "alpha_star_mean": 0.2059246156388665,
+      "alpha_star_std": 0.028708817972418876,
+      "alpha_star_min": 0.15601940118367444,
+      "alpha_star_max": 0.2666384439495367,
+      "lambda_star_mean": 71849.16287369229,
+      "lambda_star_std": 44837.26842812697,
+      "lambda_star_min": 16403.376305533384,
+      "lambda_star_max": 162416.08626141606
+    }
+  }
+}

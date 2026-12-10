@@ -83,7 +83,11 @@ GRAPHCAST_SMALL_CKPT_NAME = ("GraphCast_small - ERA5 1979-2015 - resolution 1.0 
                               "pressure levels 13 - mesh 2to5 - precipitation input and output.npz")
 GRAPHCAST_CACHE_DIR = os.path.join(DATA_DIR, "graphcast_checkpoint_cache")
 
-METHODS = [("global", "global_analogues"), ("bob", "bob_analogues"), ("sameday", "sameday_analogues")]
+METHODS = [("global", "global_analogues"), ("bob", "bob_analogues"), ("sameday", "sameday_analogues"),
+           ("universal", "universal_analogues")]
+# NOTE: "universal_analogues" must already be in every cyclone's selection
+# entry before rollout()/correct() can run -- that's modules/bob_select_
+# universal_era5.py's job (run it first; see its own module docstring).
 
 # Same schema bob_experiment.py/enkf_single_check.py used.
 VAR_LIST = [
