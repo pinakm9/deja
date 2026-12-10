@@ -47,6 +47,7 @@ pilot with --n 1 or --n 2 first and read the printed seconds/timestamp
 average before committing to the full ~20-cyclone set.
 """
 import argparse
+import collections
 import dataclasses
 import datetime
 import functools
@@ -443,17 +444,31 @@ def correct(n=None):
     diffs_stddev_by_level = xr.load_dataset(
         os.path.join(GRAPHCAST_CACHE_DIR, "diffs_stddev_by_level.nc")).compute()
 
-    cache = {}
+    # LRU-bounded, not a plain dict: a loaded xr.Dataset is ~40MB (6 of
+    # VAR_LIST's 11 variables carry all 13 LEVELS, pred+true both), and an
+    # unbounded cache kept every distinct timestamp ever loaded alive for
+    # the whole run -- with 20 cyclones x 3 methods x 40 analogues drawing
+    # from a pool of 2000+ distinct timestamps, that grew past the Colab
+    # VM's RAM and got the process killed a few cyclones in, identically to
+    # the fetch_levels_concurrent bug this mirrors. 200 entries comfortably
+    # covers one cyclone's worst case (day0 + 3*40 analogues, deduplicated)
+    # while bounding memory to ~8GB.
+    MAX_ROLLOUT_CACHE = 200
+    cache = collections.OrderedDict()
 
     def load_rollout(ts):
-        if ts not in cache:
-            nc_path = f"{ROLLOUT_CACHE_DIR}/{ts}.nc"
-            embed_path = f"{ROLLOUT_CACHE_DIR}/{ts}_embed.npy"
-            if not os.path.exists(nc_path) or not os.path.exists(embed_path):
-                raise FileNotFoundError(
-                    f"{ts} has not been rolled out yet -- run "
-                    f"'bob_enkf_era5.py rollout' first (missing {nc_path})")
-            cache[ts] = (xr.load_dataset(nc_path, decode_timedelta=True), np.load(embed_path))
+        if ts in cache:
+            cache.move_to_end(ts)
+            return cache[ts]
+        nc_path = f"{ROLLOUT_CACHE_DIR}/{ts}.nc"
+        embed_path = f"{ROLLOUT_CACHE_DIR}/{ts}_embed.npy"
+        if not os.path.exists(nc_path) or not os.path.exists(embed_path):
+            raise FileNotFoundError(
+                f"{ts} has not been rolled out yet -- run "
+                f"'bob_enkf_era5.py rollout' first (missing {nc_path})")
+        cache[ts] = (xr.load_dataset(nc_path, decode_timedelta=True), np.load(embed_path))
+        if len(cache) > MAX_ROLLOUT_CACHE:
+            cache.popitem(last=False)
         return cache[ts]
 
     t_start = time.time()
