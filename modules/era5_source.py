@@ -312,9 +312,19 @@ def fetch_levels_concurrent(
     Decorated with @log_usage like fetch_fields_concurrent, so its [usage]
     line is directly comparable to the old per-level call's: expect ~13x
     fewer (but individually ~as-long) log lines for the same variable, not
-    13x more total time."""
+    13x more total time.
+
+    Unlike fetch_fields_concurrent, discards each worker's returned arrays
+    immediately rather than collecting them into a list: fetch_field_cached_all_levels
+    returns all `levels` of a timestamp (even on a cache hit, via np.load),
+    so a `list(ex.map(...))` here would hold every distinct timestamp's full
+    13-level array set in memory at once for the whole call -- several GB
+    for a few thousand timestamps, enough to exceed a Colab VM's RAM and
+    get the process killed, for a return value no caller uses."""
+    def _warm(ts):
+        fetch_field_cached_all_levels(ts, variable, levels, cache_dir)
     with ThreadPoolExecutor(max_workers=max_workers) as ex:
-        list(ex.map(lambda ts: fetch_field_cached_all_levels(ts, variable, levels, cache_dir), timestamps))
+        list(ex.map(_warm, timestamps))
 
 
 def estimate_fetch_seconds(
