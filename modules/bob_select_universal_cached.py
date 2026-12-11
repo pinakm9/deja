@@ -47,6 +47,7 @@ network access needed):
     python3 -I modules/bob_select_universal_cached.py
 """
 import datetime
+import gc
 import glob
 import json
 import os
@@ -132,11 +133,20 @@ def main(k: int = K_ANALOGUES):
 
     print("Loading cached fields (global + bob-cropped) for the whole pool ...")
     global_fields, bob_fields = {}, {}
-    for real_ts, t0_str in pool.items():
-        ds = xr.load_dataset(os.path.join(ROLLOUT_CACHE_DIR, f"{t0_str}.nc"))
+    for i, (real_ts, t0_str) in enumerate(pool.items()):
+        # open_dataset (not load_dataset) keeps variables lazy/on-disk until
+        # .sel()+.values pulls just the one (var, level) slice we need --
+        # load_dataset eagerly materializes the WHOLE file (11 VAR_LIST vars
+        # x 13 levels x pred+true, ~42MB) per cyclone even though only 4
+        # fields are used, which balloons RAM to near-OOM across 705 files.
+        ds = xr.open_dataset(os.path.join(ROLLOUT_CACHE_DIR, f"{t0_str}.nc"))
         global_fields[real_ts] = _feature_fields(ds)
         bob_fields[real_ts] = _feature_fields(ds, region=BOB_REGION)
         ds.close()
+        del ds
+        if (i + 1) % 50 == 0:
+            gc.collect()
+            print(f"  loaded {i + 1}/{len(pool)}")
 
     g_mean, g_std = _climatology(global_fields)
     b_mean, b_std = _climatology(bob_fields)
