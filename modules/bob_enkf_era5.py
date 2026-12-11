@@ -216,7 +216,7 @@ def embed_vector(ds_t0) -> np.ndarray:
     return np.concatenate(chunks)
 
 
-def rollout(n=None, shard=None, max_timestamps=None):
+def rollout(n=None, shard=None, max_timestamps=None, timestamps=None):
     """Phase "rollout": GraphCast-small 24h forecast + t0 embedding, cached
     per distinct timestamp. `n`: only the first n cyclones' timestamps
     (smoke test) -- note even 1 cyclone's own distinct-timestamp set (its
@@ -225,7 +225,11 @@ def rollout(n=None, shard=None, max_timestamps=None):
     handful of forward passes before committing to a whole cyclone's worth.
     `shard`: (shard_index, shard_count) to split the work across parallel
     Colab sessions/instances, same scheme as bob_experiment.py's
-    decode_all/rollout_all."""
+    decode_all/rollout_all. `timestamps`: an explicit list of timestamps to
+    roll out instead of deriving them from SELECTION_JSON's METHODS --
+    lets a sibling script (e.g. bob_enkf_universal_cached.py) reuse this
+    function's GraphCast setup + caching for a different method/subset of
+    cyclones without touching METHODS or the main selection-derived set."""
     if platform.system() == "Darwin":
         os.environ.setdefault("JAX_PLATFORMS", "mps")
     import jax
@@ -234,9 +238,10 @@ def rollout(n=None, shard=None, max_timestamps=None):
     from weathernext.utils import normalization
     from weathernext.weathernext1_graph import graphcast
 
-    with open(SELECTION_JSON) as f:
-        selection = json.load(f)
-    _, timestamps = _timestamps_for(selection, n=n)
+    if timestamps is None:
+        with open(SELECTION_JSON) as f:
+            selection = json.load(f)
+        _, timestamps = _timestamps_for(selection, n=n)
     if shard is not None:
         shard_index, shard_count = shard
         timestamps = [ts for i, ts in enumerate(timestamps) if i % shard_count == shard_index]
